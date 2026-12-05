@@ -3,6 +3,8 @@ package api
 import (
 	"bufio"
 	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -29,7 +31,10 @@ func (al *AccessList) reload() {
 	f, err := os.Open(al.filePath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			_, _ = os.Create(al.filePath)
+			_ = os.MkdirAll(filepath.Dir(al.filePath), 0755)
+			if cf, cErr := os.Create(al.filePath); cErr == nil {
+				_ = cf.Close()
+			}
 		}
 		return
 	}
@@ -62,14 +67,18 @@ func (al *AccessList) watch() {
 	}
 	defer watcher.Close()
 
-	_ = watcher.Add(al.filePath)
+	dir := filepath.Dir(al.filePath)
+	targetName := filepath.Base(al.filePath)
+	_ = watcher.Add(dir)
+
 	for {
 		select {
 		case event, ok := <-watcher.Events:
 			if !ok {
 				return
 			}
-			if event.Has(fsnotify.Write) || event.Has(fsnotify.Create) {
+			if filepath.Base(event.Name) == targetName &&
+				(event.Has(fsnotify.Write) || event.Has(fsnotify.Create) || event.Has(fsnotify.Rename)) {
 				al.reload()
 			}
 		case _, ok := <-watcher.Errors:
@@ -103,6 +112,26 @@ func (al *AccessList) Remove(entry string) error {
 	return al.flush()
 }
 
+// RemovePrefix removes an exact entry and all nested child paths under a deleted folder
+func (al *AccessList) RemovePrefix(prefix string) error {
+	al.mu.Lock()
+	defer al.mu.Unlock()
+
+	cleanPrefix := strings.TrimSuffix(strings.TrimSpace(prefix), "/")
+	if cleanPrefix == "" {
+		return nil
+	}
+
+	delete(al.allowed, cleanPrefix)
+	dirPrefix := cleanPrefix + "/"
+	for k := range al.allowed {
+		if strings.HasPrefix(k, dirPrefix) {
+			delete(al.allowed, k)
+		}
+	}
+	return al.flush()
+}
+
 // Toggle flips the public status
 func (al *AccessList) Toggle(entry string) (bool, error) {
 	al.mu.Lock()
@@ -119,17 +148,60 @@ func (al *AccessList) Toggle(entry string) (bool, error) {
 	return !curr, al.flush()
 }
 
-// flush writes current allowed state to data/access.txt
+// flush writes current allowed state atomically to data/access.txt
 func (al *AccessList) flush() error {
-	f, err := os.Create(al.filePath)
+	tmpPath := al.filePath + ".tmp"
+	f, err := os.Create(tmpPath)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+
+	items := make([]string, 0, len(al.allowed))
+	for item := range al.allowed {
+		items = append(items, item)
+	}
+	sort.Strings(items)
 
 	w := bufio.NewWriter(f)
-	for item := range al.allowed {
-		_, _ = w.WriteString(item + "\n")
+	for _, item := range items {
+		if _, err := w.WriteString(item + "\n"); err != nil {
+			_ = f.Close()
+			_ = os.Remove(tmpPath)
+			return err
+		}
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+
+	return os.Rename(tmpPath, al.filePath)
+}
+
+// ResolvePublic checks if any user has made `publicRelPath` public in access.txt.
+// Returns (ownerUsername, true) if found, without exposing usernames in public URLs.
+func (al *AccessList) ResolvePublic(publicRelPath string) (string, bool) {
+	al.mu.RLock()
+	defer al.mu.RUnlock()
+
+	cleanRel := strings.TrimPrefix(strings.TrimSpace(publicRelPath), "/")
+	if cleanRel == "" {
+		return "", false
+	}
+
+	suffix := "/" + cleanRel
+	for entry := range al.allowed {
+		if strings.HasSuffix(entry, suffix) {
+			owner := strings.TrimSuffix(entry, suffix)
+			if owner != "" && !strings.Contains(owner, "/") {
+				return owner, true
+			}
+		}
+	}
+	return "", false
 }

@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="24mm"
+   height="24mm"
+   viewBox="0 0 24 24"
+   version="1.1"
+   id="svg1"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <defs
+     id="defs1" />
+  <g
+     id="layer3"
+     style="display:inline;mix-blend-mode:normal">
+    <rect
+       style="opacity:1;fill:#000000;stroke:#000000;stroke-width:0.281225;stroke-dasharray:none;stroke-opacity:1"
+       id="rect5"
+       width="22.712406"
+       height="21.978115"
+       x="0.64379692"
+       y="1.0109425"
+       ry="3.8411107" />
+  </g>
+  <g
+     id="layer1">
+    <rect
+       style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:0.264583;stroke-opacity:1"
+       id="rect2"
+       width="11.896303"
+       height="8.6337729"
+       x="3.0280395"
+       y="4.7671847"
+       ry="1.1696532" />
+    <a
+       id="a6"
+       style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-opacity:1"
+       transform="translate(0.32252564,-4.4918115)">
+      <rect
+         style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:0.264583;stroke-opacity:1"
+         id="rect9"
+         width="5.5439"
+         height="6.6444235"
+         x="14.263628"
+         y="10.213883"
+         ry="0.37797666" />
+    </a>
+    <path
+       style="fill:#000000;fill-opacity:1;stroke:none;stroke-width:0.271424;stroke-opacity:1"
+       d="m 14.923442,12.423645 c 0,-1.850998 0,-1.8302 0,-1.8302 l 6.047619,1.788604 z"
+       id="path9-2" />
+    <path
+       style="fill:#000000;fill-opacity:1;stroke:none;stroke-width:0.271424;stroke-opacity:1"
+       d="m 14.924342,5.6424925 c 0,1.850998 0,1.830201 0,1.830201 l 6.047619,-1.788605 z"
+       id="path9" />
+    <text
+       xml:space="preserve"
+       style="font-style:normal;font-variant:normal;font-weight:normal;font-stretch:normal;font-size:5.82083px;font-family:'Gill Sans';-inkscape-font-specification:'Gill Sans, Normal';font-variant-ligatures:normal;font-variant-caps:normal;font-variant-numeric:normal;font-variant-east-asian:normal;writing-mode:lr-tb;direction:ltr;opacity:1;fill:#1a86e5;fill-opacity:1;fill-rule:nonzero;stroke:#1a86e5;stroke-width:0.2;stroke-dasharray:none;stroke-opacity:1"
+       x="5.3245835"
+       y="20.589005"
+       id="text6"><tspan
+         id="tspan6"
+         style="font-size:5.8208298px;fill:#1a86e5;fill-opacity:1;stroke:#1a86e5;stroke-width:0.2;stroke-opacity:1;-inkscape-font-specification:'Gill Sans, Normal';font-family:'Gill Sans';font-weight:normal;font-style:normal;font-stretch:normal;font-variant:normal;font-variant-ligatures:normal;font-variant-caps:normal;font-variant-numeric:normal;font-variant-east-asian:normal"
+         x="5.3245835"
+         y="20.589005">MKV</tspan></text>
+  </g>
+</svg>

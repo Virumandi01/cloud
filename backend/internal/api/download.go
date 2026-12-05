@@ -5,81 +5,118 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"cloud-core/internal/auth"
+	"cloud-core/internal/storage"
 )
 
 type DownloadHandler struct {
 	dataDir    string
 	accessList *AccessList
+	sessions   *auth.SessionStore
 }
 
-func NewDownloadHandler(dataDir string, al *AccessList) *DownloadHandler {
+func NewDownloadHandler(dataDir string, al *AccessList, sessions *auth.SessionStore) *DownloadHandler {
 	return &DownloadHandler{
 		dataDir:    dataDir,
 		accessList: al,
+		sessions:   sessions,
 	}
 }
 
-// ServeHTTP handles HTTP 206 range requests, resumable downloads, and public/private checks
 func (h *DownloadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	relPath := r.URL.Query().Get("path") // e.g. "admin/files/song.mp3"
-	if relPath == "" {
-		http.Error(w, "missing path parameter", http.StatusBadRequest)
+	owner := r.URL.Query().Get("user")
+	rawPath := r.URL.Query().Get("path")
+
+	if owner == "" || rawPath == "" {
+		http.Error(w, "missing user or path parameter", http.StatusBadRequest)
 		return
 	}
 
-	// Prevent directory traversal attacks
-	cleanRelPath := filepath.Clean(relPath)
-	if strings.HasPrefix(cleanRelPath, "..") || strings.HasPrefix(cleanRelPath, "/") {
-		http.Error(w, "invalid path traversal", http.StatusForbidden)
+	// Normalize path: strip any leading "{owner}/" or "files/" if passed by older clients
+	cleanRel := filepath.ToSlash(filepath.Clean("/" + rawPath))
+	cleanRel = strings.TrimPrefix(cleanRel, "/")
+	cleanRel = strings.TrimPrefix(cleanRel, owner+"/")
+	cleanRel = strings.TrimPrefix(cleanRel, "files/")
+
+	// Security check: allow if logged in as owner OR listed in data/access.txt
+	loggedInUser, isAuthenticated := h.sessions.GetUser(r)
+	accessKey := owner + "/" + cleanRel
+
+	if !(isAuthenticated && loggedInUser == owner) && !h.accessList.IsPublic(accessKey) {
+		http.Error(w, "forbidden: file is private", http.StatusForbidden)
 		return
 	}
 
-	// Security check: Either listed in access.txt (public) OR matches authenticated user
-	isPublic := h.accessList.IsPublic(cleanRelPath)
-	if !isPublic {
-		reqUser := r.Header.Get("X-User")
-		if reqUser == "" {
-			reqUser = r.URL.Query().Get("user")
-		}
-
-		parts := strings.Split(cleanRelPath, string(filepath.Separator))
-		if len(parts) == 0 || reqUser == "" || parts[0] != reqUser {
-			http.Error(w, "access denied: private file", http.StatusForbidden)
-			return
-		}
-	}
-
-	// Construct absolute path inside data/users/
-	fullPath := filepath.Join(h.dataDir, "users", cleanRelPath)
-	file, err := os.Open(fullPath)
+	diskPath := filepath.Join(h.dataDir, "users", owner, "files", filepath.FromSlash(cleanRel))
+	f, err := os.Open(diskPath)
 	if err != nil {
-		if os.IsNotExist(err) {
-			http.Error(w, "file not found", http.StatusNotFound)
-			return
-		}
-		http.Error(w, "unable to open file", http.StatusInternalServerError)
+		http.Error(w, "file not found", http.StatusNotFound)
 		return
 	}
-	defer file.Close()
+	defer f.Close()
 
-	fi, err := file.Stat()
-	if err != nil {
-		http.Error(w, "failed reading file metadata", http.StatusInternalServerError)
+	fi, err := f.Stat()
+	if err != nil || fi.IsDir() {
+		http.Error(w, "invalid file", http.StatusBadRequest)
 		return
 	}
 
-	if fi.IsDir() {
-		http.Error(w, "cannot download directory directly", http.StatusBadRequest)
-		return
-	}
-
-	// Essential headers for resumable downloads and media scrubbing
-	w.Header().Set("Accept-Ranges", "bytes")
-
-	// If query has download=true, force attachment prompt; otherwise inline preview
 	if r.URL.Query().Get("download") == "true" {
 		w.Header().Set("Content-Disposition", "attachment; filename=\""+fi.Name()+"\"")
+	} else {
+		w.Header().Set("Content-Disposition", "inline; filename=\""+fi.Name()+"\"")
 	}
 
-	http.ServeContent(w, r, fi.Name(), fi.ModTime(), file)
+	// Zero-RAM streaming with full HTTP 206 byte-range support for audio/video scrubbing
+	http.ServeContent(w, r, fi.Name(), fi.ModTime(), f)
+}
+
+// ServePublic serves files marked public via clean URLs: /public/<path>
+// No login required, no username in URL, zero file moving/copying.
+func (h *DownloadHandler) ServePublic(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	rawRel := strings.TrimPrefix(r.URL.Path, "/public/")
+	cleanRel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean("/"+rawRel)), "/")
+	if cleanRel == "" || cleanRel == "." {
+		http.NotFound(w, r)
+		return
+	}
+
+	owner, isPublic := h.accessList.ResolvePublic(cleanRel)
+	if !isPublic {
+		http.NotFound(w, r)
+		return
+	}
+
+	diskPath, _, err := storage.SafeUserPath(h.dataDir, owner, cleanRel)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	f, err := os.Open(diskPath)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+
+	fi, err := f.Stat()
+	if err != nil || fi.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+
+	if r.URL.Query().Get("download") == "true" {
+		w.Header().Set("Content-Disposition", "attachment; filename=\""+fi.Name()+"\"")
+	} else {
+		w.Header().Set("Content-Disposition", "inline; filename=\""+fi.Name()+"\"")
+	}
+
+	http.ServeContent(w, r, fi.Name(), fi.ModTime(), f)
 }

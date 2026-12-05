@@ -12,6 +12,7 @@ import (
 	"cloud-core/internal/auth"
 	"cloud-core/internal/extensions/archive"
 	"cloud-core/internal/extensions/audio"
+	"cloud-core/internal/extensions/media"
 	"cloud-core/internal/users"
 )
 
@@ -23,6 +24,7 @@ type Router struct {
 	upload         *UploadHandler
 	download       *DownloadHandler
 	fileHandler    *FileHandler
+	mediaHandler   *media.MediaHandler
 	audioHandler   *audio.AudioHandler
 	archiveHandler *archive.ArchiveHandler
 	dataDir        string
@@ -31,18 +33,19 @@ type Router struct {
 
 func NewRouter(webFS fs.FS, dataDir string, um *users.UserManager) http.Handler {
 	al := NewAccessList(filepath.Join(dataDir, "access.txt"))
+	sess := auth.NewSessionStore()
 	r := &Router{
 		mux:            http.NewServeMux(),
 		userManager:    um,
-		sessions:       auth.NewSessionStore(),
+		sessions:       sess,
 		accessList:     al,
-		upload:         NewUploadHandler(dataDir, um),
-		download:       NewDownloadHandler(dataDir, al),
-		fileHandler:    NewFileHandler(dataDir, um, al),
+		download:       NewDownloadHandler(dataDir, al, sess),
 		audioHandler:   audio.NewAudioHandler(dataDir),
 		archiveHandler: archive.NewArchiveHandler(dataDir),
 		dataDir:        dataDir,
 		webFS:          webFS,
+		fileHandler:    NewFileHandler(dataDir, um, al, sess),
+		upload:         NewUploadHandler(dataDir, um, sess),
 	}
 
 	r.registerRoutes()
@@ -63,10 +66,13 @@ func (r *Router) registerRoutes() {
 	// Files & Access
 	r.mux.HandleFunc("/api/upload/chunk", r.upload.HandleChunk)
 	r.mux.Handle("/api/files/download", r.download)
+	r.mux.HandleFunc("/api/files/download-batch", r.fileHandler.HandleDownloadBatch)
+	r.mux.HandleFunc("/public/", r.download.ServePublic)
 	r.mux.HandleFunc("/api/files/list", r.fileHandler.HandleListFiles)
 	r.mux.HandleFunc("/api/files/delete", r.fileHandler.HandleDeleteFile)
 	r.mux.HandleFunc("/api/files/mkdir", r.handleMkdir)
 	r.mux.HandleFunc("/api/access/toggle", r.handleAccessToggle)
+	r.mux.HandleFunc("/api/media/videos", r.mediaHandler.HandleVideoLibrary)
 
 	// Audio & Archives
 	r.mux.HandleFunc("/api/audio/library", r.audioHandler.HandleAudioLibrary)

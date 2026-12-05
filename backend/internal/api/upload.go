@@ -7,20 +7,56 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"sync"
 
+	"cloud-core/internal/auth"
+	"cloud-core/internal/storage"
 	"cloud-core/internal/users"
+)
+
+const (
+	MaxChunkBytes    = 32 * 1024 * 1024 // 32MB max per chunk request
+	MaxChunksPerFile = 10000
 )
 
 type UploadHandler struct {
 	dataDir     string
 	userManager *users.UserManager
+	sessions    *auth.SessionStore
+
+	locksMu     sync.Mutex
+	uploadLocks map[string]*sync.Mutex
 }
 
-func NewUploadHandler(dataDir string, um *users.UserManager) *UploadHandler {
-	return &UploadHandler{dataDir: dataDir, userManager: um}
+func NewUploadHandler(dataDir string, um *users.UserManager, sessions *auth.SessionStore) *UploadHandler {
+	return &UploadHandler{
+		dataDir:     dataDir,
+		userManager: um,
+		sessions:    sessions,
+		uploadLocks: make(map[string]*sync.Mutex),
+	}
+}
+
+func (h *UploadHandler) getUploadLock(key string) *sync.Mutex {
+	h.locksMu.Lock()
+	defer h.locksMu.Unlock()
+	lk, exists := h.uploadLocks[key]
+	if !exists {
+		lk = &sync.Mutex{}
+		h.uploadLocks[key] = lk
+	}
+	return lk
+}
+
+func (h *UploadHandler) releaseUploadLock(key string) {
+	h.locksMu.Lock()
+	defer h.locksMu.Unlock()
+	delete(h.uploadLocks, key)
 }
 
 func (h *UploadHandler) HandleChunk(w http.ResponseWriter, r *http.Request) {
@@ -29,92 +65,224 @@ func (h *UploadHandler) HandleChunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username := r.Header.Get("X-User")
-	uploadID := r.Header.Get("X-Upload-ID")
-	chunkIdxStr := r.Header.Get("X-Chunk-Index")
-	totalChunksStr := r.Header.Get("X-Total-Chunks")
-	expectedHash := r.Header.Get("X-Chunk-SHA256")
-	fileName := r.Header.Get("X-File-Name")
-
-	if username == "" || uploadID == "" || chunkIdxStr == "" || totalChunksStr == "" || fileName == "" {
-		http.Error(w, "missing required chunk headers", http.StatusBadRequest)
+	// Authenticate strictly from server session cookie
+	username, ok := h.sessions.GetUser(r)
+	if !ok || !storage.ValidateIdentifier(username) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 
-	chunkIdx, _ := strconv.Atoi(chunkIdxStr)
-	totalChunks, _ := strconv.Atoi(totalChunksStr)
+	uploadID := r.Header.Get("X-Upload-ID")
+	if !storage.ValidateIdentifier(uploadID) {
+		http.Error(w, "invalid upload id", http.StatusBadRequest)
+		return
+	}
 
-	// Validate quota before accepting body
-	if err := h.userManager.CheckQuota(username, r.ContentLength); err != nil {
+	chunkIdx, err := strconv.Atoi(r.Header.Get("X-Chunk-Index"))
+	if err != nil || chunkIdx < 0 {
+		http.Error(w, "invalid chunk index", http.StatusBadRequest)
+		return
+	}
+
+	totalChunks, err := strconv.Atoi(r.Header.Get("X-Total-Chunks"))
+	if err != nil || totalChunks <= 0 || totalChunks > MaxChunksPerFile {
+		http.Error(w, "invalid total chunks", http.StatusBadRequest)
+		return
+	}
+
+	if chunkIdx >= totalChunks {
+		http.Error(w, "chunk index out of range", http.StatusBadRequest)
+		return
+	}
+
+	rawFileName, err := url.QueryUnescape(r.Header.Get("X-File-Name"))
+	if err != nil || strings.TrimSpace(rawFileName) == "" {
+		http.Error(w, "invalid file name", http.StatusBadRequest)
+		return
+	}
+
+	finalTarget, cleanRel, err := storage.SafeUserPath(h.dataDir, username, rawFileName)
+	if err != nil || cleanRel == "" {
+		http.Error(w, "forbidden target path", http.StatusBadRequest)
+		return
+	}
+
+	expectedHash := strings.TrimSpace(r.Header.Get("X-Chunk-SHA256"))
+
+	// Enforce hard body limit per chunk
+	r.Body = http.MaxBytesReader(w, r.Body, MaxChunkBytes)
+
+	chunkSessionDir := filepath.Join(h.dataDir, "users", username, ".chunks", uploadID)
+	if err := os.MkdirAll(chunkSessionDir, 0755); err != nil {
+		http.Error(w, "failed preparing staging directory", http.StatusInternalServerError)
+		return
+	}
+
+	// Write to temporary part file first, then atomically rename to .done so parallel workers never read half-written chunks
+	tmpPart := filepath.Join(chunkSessionDir, fmt.Sprintf("part_%06d.tmp", chunkIdx))
+	donePart := filepath.Join(chunkSessionDir, fmt.Sprintf("part_%06d.done", chunkIdx))
+
+	outFile, err := os.Create(tmpPart)
+	if err != nil {
+		http.Error(w, "failed allocating chunk", http.StatusInternalServerError)
+		return
+	}
+
+	hasher := sha256.New()
+	written, copyErr := io.Copy(io.MultiWriter(outFile, hasher), r.Body)
+	closeErr := outFile.Close()
+
+	if copyErr != nil || closeErr != nil {
+		_ = os.Remove(tmpPart)
+		http.Error(w, "chunk stream failed", http.StatusBadRequest)
+		return
+	}
+
+	if err := h.userManager.CheckQuota(username, written); err != nil {
+		_ = os.Remove(tmpPart)
 		http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
 		return
 	}
 
-	chunkSessionDir := filepath.Join(h.dataDir, "users", username, ".chunks", uploadID)
-	_ = os.MkdirAll(chunkSessionDir, 0755)
-
-	chunkPath := filepath.Join(chunkSessionDir, fmt.Sprintf("part_%05d", chunkIdx))
-	outFile, err := os.Create(chunkPath)
-	if err != nil {
-		http.Error(w, "unable to allocate chunk file", http.StatusInternalServerError)
-		return
-	}
-	defer outFile.Close()
-
-	hasher := sha256.New()
-	reader := io.TeeReader(r.Body, hasher)
-
-	written, err := io.Copy(outFile, reader)
-	if err != nil {
-		http.Error(w, "failed to stream chunk data", http.StatusInternalServerError)
-		return
-	}
-
 	calculatedHash := hex.EncodeToString(hasher.Sum(nil))
-	if expectedHash != "" && calculatedHash != expectedHash {
-		_ = os.Remove(chunkPath)
-		http.Error(w, "SHA-256 checksum mismatch", http.StatusUnprocessableEntity)
+	if expectedHash != "" && !strings.EqualFold(calculatedHash, expectedHash) {
+		_ = os.Remove(tmpPart)
+		http.Error(w, "checksum mismatch", http.StatusUnprocessableEntity)
 		return
 	}
 
-	// Final chunk received: assemble the complete file
-	if chunkIdx == totalChunks-1 {
-		go h.assembleFile(username, uploadID, fileName, totalChunks)
+	if err := os.Rename(tmpPart, donePart); err != nil {
+		_ = os.Remove(tmpPart)
+		http.Error(w, "failed committing chunk", http.StatusInternalServerError)
+		return
+	}
+
+	// Synchronize completion check and assembly with per-upload mutex (eliminates concurrent assembly races)
+	lockKey := username + ":" + uploadID
+	lk := h.getUploadLock(lockKey)
+	lk.Lock()
+	defer lk.Unlock()
+
+	assembled := false
+	var finalSHA string
+
+	if h.allChunksComplete(chunkSessionDir, totalChunks) {
+		finalSHA, err = h.assembleAtomic(username, chunkSessionDir, finalTarget, totalChunks)
+		if err != nil {
+			http.Error(w, "failed assembling file", http.StatusInternalServerError)
+			return
+		}
+		assembled = true
+		h.releaseUploadLock(lockKey)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"chunk":   chunkIdx,
-		"written": written,
-		"sha256":  calculatedHash,
+		"chunk":     chunkIdx,
+		"written":   written,
+		"sha256":    calculatedHash,
+		"assembled": assembled,
+		"file_hash": finalSHA,
 	})
 }
 
-func (h *UploadHandler) assembleFile(username, uploadID, fileName string, totalChunks int) {
-	sessionDir := filepath.Join(h.dataDir, "users", username, ".chunks", uploadID)
-	finalTarget := filepath.Join(h.dataDir, "users", username, "files", fileName)
-
-	out, err := os.Create(finalTarget)
-	if err != nil {
-		return
+func (h *UploadHandler) allChunksComplete(sessionDir string, totalChunks int) bool {
+	for i := 0; i < totalChunks; i++ {
+		if _, err := os.Stat(filepath.Join(sessionDir, fmt.Sprintf("part_%06d.done", i))); err != nil {
+			return false
+		}
 	}
-	defer out.Close()
+	return true
+}
+
+func (h *UploadHandler) assembleAtomic(username, sessionDir, finalTarget string, totalChunks int) (string, error) {
+	if err := os.MkdirAll(filepath.Dir(finalTarget), 0755); err != nil {
+		return "", err
+	}
+
+	// If replacing an existing file, track its old size so quota delta is exact
+	var existingSize int64
+	if oldInfo, err := os.Stat(finalTarget); err == nil && !oldInfo.IsDir() {
+		existingSize = oldInfo.Size()
+	}
+
+	tempTarget := finalTarget + ".assembling"
+	out, err := os.Create(tempTarget)
+	if err != nil {
+		return "", err
+	}
 
 	hasher := sha256.New()
 	mw := io.MultiWriter(out, hasher)
-
 	var totalSize int64
+
 	for i := 0; i < totalChunks; i++ {
-		p := filepath.Join(sessionDir, fmt.Sprintf("part_%05d", i))
+		p := filepath.Join(sessionDir, fmt.Sprintf("part_%06d.done", i))
 		pf, err := os.Open(p)
 		if err != nil {
-			return
+			_ = out.Close()
+			_ = os.Remove(tempTarget)
+			return "", err
 		}
-		n, _ := io.Copy(mw, pf)
+		n, copyErr := io.Copy(mw, pf)
+		_ = pf.Close()
+		if copyErr != nil {
+			_ = out.Close()
+			_ = os.Remove(tempTarget)
+			return "", copyErr
+		}
 		totalSize += n
-		pf.Close()
 	}
 
-	_ = h.userManager.AddUsedBytes(username, totalSize)
+	if err := out.Close(); err != nil {
+		_ = os.Remove(tempTarget)
+		return "", err
+	}
+
+	if err := h.userManager.CheckQuota(username, totalSize-existingSize); err != nil {
+		_ = os.Remove(tempTarget)
+		return "", err
+	}
+
+	// Atomic rename into final destination only after full verification
+	if err := os.Rename(tempTarget, finalTarget); err != nil {
+		_ = os.Remove(tempTarget)
+		return "", err
+	}
+
+	if err := h.userManager.AddUsedBytes(username, totalSize-existingSize); err != nil {
+		return "", err
+	}
+
 	_ = os.RemoveAll(sessionDir)
+	return hex.EncodeToString(hasher.Sum(nil)), nil
+}
+
+func (h *UploadHandler) HandleCancel(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	username, ok := h.sessions.GetUser(r)
+	if !ok || !storage.ValidateIdentifier(username) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	uploadID := r.Header.Get("X-Upload-ID")
+	if !storage.ValidateIdentifier(uploadID) {
+		http.Error(w, "invalid upload id", http.StatusBadRequest)
+		return
+	}
+
+	lockKey := username + ":" + uploadID
+	lk := h.getUploadLock(lockKey)
+	lk.Lock()
+	defer lk.Unlock()
+
+	chunkSessionDir := filepath.Join(h.dataDir, "users", username, ".chunks", uploadID)
+	_ = os.RemoveAll(chunkSessionDir)
+	h.releaseUploadLock(lockKey)
+	w.WriteHeader(http.StatusOK)
 }

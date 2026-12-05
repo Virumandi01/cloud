@@ -1,11 +1,21 @@
 {
   "users": [
     {
+      "id": "usr_test",
+      "username": "test",
+      "passcode_hash": "$2a$10$8iEKzqxlcB8wh2dGOBTBvutBRx4bIcLFEyR.Qmf.UN02pzcuyPGGS",
+      "storage_limit_bytes": 5000000000,
+      "used_bytes": 7784167,
+      "is_active": true,
+      "role": "user",
+      "created_at": "2026-11-22T17:57:09.813156Z"
+    },
+    {
       "id": "usr_admin",
       "username": "admin",
-      "passcode_hash":"$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy",
-      "storage_limit_bytes": 107374182400,
-      "used_bytes": 0,
+      "passcode_hash": "$2a$10$T2qx0LehtNUYgPrD9qbvquVO3xjLh2HqyHZtspMyWCMDh91yMVAa6",
+      "storage_limit_bytes": 107000000000,
+      "used_bytes": 5288935338,
       "is_active": true,
       "role": "admin",
       "created_at": "2026-11-08T00:00:00Z"

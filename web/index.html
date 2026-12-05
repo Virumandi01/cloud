@@ -3,9 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cloud Core</title>
+  <title>Cirrus</title>
   <link rel="stylesheet" href="/assets/css/style.css" />
-  <!-- Lightweight Open-Source Client-Side Document Renderers -->
   <script src="https://unpkg.com/jszip@3.10.1/dist/jszip.min.js" defer></script>
   <script src="https://unpkg.com/docx-preview@0.3.1/dist/docx-preview.min.js" defer></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js" defer></script>
@@ -13,28 +12,102 @@
 <body>
   <img id="wallpaper" src="/api/user/wallpaper" onerror="this.style.display='none'" alt="" />
 
-  <!-- Login Overlay -->
-  <div class="modal-backdrop open" id="loginModal">
-    <div class="modal-card">
-      <h2 style="margin-bottom:6px;">Private Cloud</h2>
-      <p style="color:var(--text-muted); font-size:0.88rem; margin-bottom:18px;">Sign in with your host-issued credentials.</p>
-      <label>Username</label>
-      <input type="text" id="loginUser" placeholder="admin" autocomplete="username" />
-      <label>Passcode</label>
-      <input type="password" id="loginPass" placeholder="••••••••" autocomplete="current-password" />
-      <p id="loginError" style="color:var(--danger); font-size:0.85rem; margin-bottom:10px;"></p>
-      <button class="btn btn-primary" style="width:100%; padding:11px;" onclick="submitLogin()">Unlock Space</button>
+ <!-- Cirrus Lock / Login Screen (Large Animated White Tiles) -->
+  <div class="cirrus-lock-screen open" id="loginModal">
+    <div class="cirrus-tile-bg" aria-hidden="true"></div>
+
+    <div class="cirrus-wrapper">
+      <!-- LOGO SLOT: Replace the SVG inside #cirrusLogoSlot with your custom SVG logo -->
+      <div class="cirrus-brand-header" id="cirrusLogoSlot">
+        <svg class="cirrus-logo-svg" width="56" height="56" viewBox="0 0 180 180" xmlns="http://www.w3.org/2000/svg">
+          <path id="shape01" transform="matrix(1.03601360156147 0 0 0.948008427640948 90.2979564357655 11.56382079459)" fill="none" stroke="#004320" stroke-width="14.2" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="2" d="M0.375 0L0 81.375" />
+          <path id="shape2" transform="matrix(1.03601360156147 0 0 0.948008427640948 21.1440485315381 27.2059598506656)" fill="none" stroke="#004320" stroke-width="14.2" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="2" d="M67.875 63.75L0 0" />
+          <path id="shape3" transform="matrix(1.03601360156147 0 0 0.948008427640948 88.7439360334234 27.5614630110309)" fill="none" stroke="#004320" stroke-width="14.2" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="2" d="M0 64.125C21.6382 43.0559 42.4095 22.4203 66.75 0" />
+          <path id="shape1" transform="matrix(1.03601360156147 0 0 0.948008427640948 10.7010314277987 90.8979060617229)" fill="none" stroke="#004320" stroke-width="14.2" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="2" d="M0 1.5L153.375 0" />
+          <path id="shape9" transform="matrix(1.03601360156147 0 0 0.948008427640948 45.340146196006 15.474355558609)" fill="none" stroke="#004320" stroke-width="14.2" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="2" d="M18.375 18.375L0 0" />
+          <path id="shape7" transform="matrix(1.03601360156147 0 0 0.948008427640948 8.88282755705821 65.998464709733)" fill="none" stroke="#004320" stroke-width="14.2" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="2" d="M0 0L24 0" />
+          <path id="shape10" transform="matrix(1.03601360156147 0 0 0.948008427640948 114.385272672069 15.1188523982437)" fill="none" stroke="#004320" stroke-width="14.2" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="2" d="M0 19.125L18.375 0" />
+          <path id="shape8" transform="matrix(1.03601360156147 0 0 0.948008427640948 145.077175618328 66.0553452153915)" fill="none" stroke="#004320" stroke-width="14.2" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="2" d="M0 0L24.75 0" />
+          <ellipse id="shape0" transform="translate(73.08, 94.68)" rx="17.82" ry="33.12" cx="17.82" cy="33.12" fill="#000000" fill-rule="evenodd" stroke="#004320" stroke-width="14.4" stroke-linecap="square" stroke-linejoin="bevel" />
+        </svg>
+        <h1 class="cirrus-title">cirrus</h1>
+      </div>
+
+      <form onsubmit="event.preventDefault(); submitLogin();">
+        <div class="cirrus-input-box">
+          <input type="text" id="loginUser" placeholder="Username" autocomplete="username" required
+                 onkeydown="if(event.key==='Enter'){ event.preventDefault(); document.getElementById('loginPass').focus(); }" />
+          <span class="input-end-icon" aria-hidden="true">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+              <circle cx="12" cy="7" r="4"></circle>
+            </svg>
+          </span>
+        </div>
+
+        <div class="cirrus-input-box">
+          <input type="password" id="loginPass" placeholder="Passcode" autocomplete="current-password" required
+                 onkeyup="checkCapsLock(event)" onkeydown="checkCapsLock(event)" onfocus="checkCapsLock(event)" />
+          <div class="input-end-controls">
+            <span id="capsBadge" class="caps-badge">CAPS</span>
+            <!-- Animated SVG at end of passcode box -->
+            <button type="button" class="pass-svg-btn" id="togglePassBtn" onclick="togglePasscodeVisibility()" aria-label="Toggle passcode visibility">
+              <svg class="animated-lock-svg" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                <path id="lockShacklePath" d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                <circle cx="12" cy="16" r="1"></circle>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <p id="loginError" class="cirrus-error"></p>
+        <button type="submit" class="cirrus-submit-btn" id="loginSubmitBtn">Login</button>
+      </form>
     </div>
   </div>
 
   <!-- Main Workspace -->
-  <div class="app-shell">
+  <div class="app-shell" id="appShell" style="display:none;">
     <aside class="sidebar">
-      <div class="brand">☁️ Cloud Core</div>
-      <button class="nav-btn active" id="navFiles" onclick="switchTab('files')">📁 My Files</button>
-      <button class="nav-btn" id="navAudio" onclick="switchTab('audio')">🎵 Audio Library</button>
-      <button class="nav-btn" id="navProfile" onclick="switchTab('profile')">🎨 Profile & Wallpaper</button>
-      <button class="nav-btn" id="navAdmin" style="display:none;" onclick="switchTab('admin')">🛡️ Admin Console</button>
+      <div class="brand">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"></path>
+        </svg>
+        <span>Cirrus</span>
+      </div>
+
+      <button class="nav-btn active" id="navFiles" onclick="switchTab('files')">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+        </svg>
+        <span>My Files</span>
+      </button>
+
+      <button class="nav-btn" id="navAudio" onclick="switchTab('audio')">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 18V5l12-2v13"></path>
+          <circle cx="6" cy="18" r="3"></circle>
+          <circle cx="18" cy="16" r="3"></circle>
+        </svg>
+        <span>Music</span>
+      </button>
+
+      <button class="nav-btn" id="navProfile" onclick="switchTab('profile')">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+          <circle cx="8.5" cy="8.5" r="1.5"></circle>
+          <polyline points="21 15 16 10 5 21"></polyline>
+        </svg>
+        <span>Workspace</span>
+      </button>
+
+      <button class="nav-btn" id="navAdmin" style="display:none;" onclick="switchTab('admin')">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+        </svg>
+        <span>Admin Console</span>
+      </button>
 
       <div class="quota-box">
         <div style="display:flex; justify-content:space-between;">
@@ -42,42 +115,70 @@
           <span id="quotaText">0 / 0 GB</span>
         </div>
         <div class="quota-bar"><div class="quota-fill" id="quotaFill"></div></div>
-        <button class="btn" style="width:100%; margin-top:6px; font-size:0.8rem;" onclick="logout()">Lock / Sign Out</button>
+        <button class="btn" style="width:100%; justify-content:center; margin-top:6px; font-size:0.8rem;" onclick="logout()">Sign Out</button>
       </div>
     </aside>
 
     <main class="main-area" id="dropZone">
       <div class="drop-overlay" id="dropOverlay">
-        <h2>Drop files to upload with SHA-256 verification</h2>
-        <p style="color:var(--text-muted);">Supports automatic pause, offline resume, and large files</p>
+        <h2>Drop files anywhere to upload</h2>
+        <p style="color:var(--text-muted);">Transfers run continuously until complete</p>
       </div>
 
       <header class="topbar">
-        <div class="breadcrumbs" id="breadcrumbs"><span>/</span></div>
+        <div class="breadcrumbs" id="breadcrumbs"><span>Home</span></div>
         <div class="actions">
           <input type="file" id="filePicker" multiple hidden onchange="handlePickedFiles(this.files)" />
           <input type="file" id="wpPicker" accept="image/*" hidden onchange="uploadWallpaper(this.files[0])" />
-          <button class="btn" onclick="createNewFolder()">+ New Folder</button>
-          <button class="btn btn-primary" onclick="document.getElementById('filePicker').click()">↑ Upload</button>
+          <button class="btn" onclick="createNewFolder()">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+              <line x1="12" y1="11" x2="12" y2="17"></line>
+              <line x1="9" y1="14" x2="15" y2="14"></line>
+            </svg>
+            <span>New Folder</span>
+          </button>
+          <button class="btn btn-primary" onclick="document.getElementById('filePicker').click()">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+            <span>Upload</span>
+          </button>
         </div>
       </header>
 
-      <!-- Tab 1: Files -->
+      <!-- Multi-Select Action Bar -->
+      <div class="selection-bar" id="selectionBar">
+        <div style="display:flex; align-items:center; gap:12px;">
+          <strong id="selectedCountLabel" style="font-size:0.9rem;">0 selected</strong>
+          <button class="btn" style="padding:5px 10px; font-size:0.8rem;" onclick="selectAllItems()">Select All</button>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <button class="btn btn-primary" style="padding:6px 12px; font-size:0.82rem;" onclick="downloadSelectedZip()">Download (.zip)</button>
+          <button class="btn btn-danger" style="padding:6px 12px; font-size:0.82rem;" onclick="deleteSelectedItems()">Delete</button>
+          <button class="btn" style="padding:6px 10px; font-size:0.82rem;" onclick="clearSelection()">Cancel</button>
+        </div>
+      </div>
+
+      <!-- Tab 1: My Files (Box Grid) -->
       <section class="content-scroll" id="tabFiles">
-        <table class="file-table">
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>Size</th>
-              <th>Access (access.txt)</th>
-              <th style="text-align:right;">Actions</th>
-            </tr>
-          </thead>
-          <tbody id="fileListBody"></tbody>
-        </table>
+        <div id="foldersSection" style="display:none;">
+          <div class="section-heading">Folders</div>
+          <div class="files-grid" id="foldersGrid"></div>
+        </div>
+        <div id="filesSection" style="display:none;">
+          <div class="section-heading">Files</div>
+          <div class="files-grid" id="filesGrid"></div>
+        </div>
+        <div id="emptyState" style="display:none; text-align:center; padding:60px 20px; color:var(--text-muted);">
+          <p style="font-size:1rem; margin-bottom:6px;">This folder is empty</p>
+          <p style="font-size:0.85rem;">Drag and drop files anywhere or click Upload</p>
+        </div>
       </section>
 
-      <!-- Tab 2: Audio Player -->
+      <!-- Tab 2: Music -->
       <section class="content-scroll" id="tabAudio" style="display:none;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
           <h3>Music Library</h3>
@@ -97,32 +198,30 @@
         <div id="audioList"></div>
       </section>
 
-      <!-- Tab 3: User Profile & Wallpaper -->
+      <!-- Tab 3: Workspace & Wallpaper -->
       <section class="content-scroll" id="tabProfile" style="display:none; max-width:520px;">
         <h3 style="margin-bottom:8px;">Personal Workspace</h3>
         <p style="color:var(--text-muted); font-size:0.9rem; margin-bottom:20px;">
-          Your credentials and storage quota are managed securely by the server host. You can customize your personal background wallpaper below.
+          Customize your personal background wallpaper across desktop, tablet, and mobile screens.
         </p>
         <div style="background:var(--glass-surface); padding:18px; border-radius:12px; border:1px solid var(--glass-border);">
-          <h4 style="margin-bottom:10px;">Custom Desktop & Mobile Wallpaper</h4>
-          <button class="btn btn-primary" onclick="document.getElementById('wpPicker').click()">Choose Wallpaper Image</button>
+          <h4 style="margin-bottom:10px;">Background Wallpaper</h4>
+          <button class="btn btn-primary" onclick="document.getElementById('wpPicker').click()">Choose Image</button>
         </div>
       </section>
 
-      <!-- Tab 4: Admin Console (Host Authority UI) -->
+      <!-- Tab 4: Admin Console -->
       <section class="content-scroll" id="tabAdmin" style="display:none;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px;">
-          <div>
-            <h3>Server Admin Console</h3>
-            <p style="color:var(--text-muted); font-size:0.86rem;">Manage user accounts, storage limits, and passcodes.</p>
-          </div>
+        <div style="margin-bottom:18px;">
+          <h3>Server Admin Console</h3>
+          <p style="color:var(--text-muted); font-size:0.86rem;">Manage user accounts, storage limits, and passcodes.</p>
         </div>
 
         <div style="background:var(--glass-surface); padding:16px; border-radius:12px; border:1px solid var(--glass-border); margin-bottom:20px; display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:10px; align-items:end;">
-          <div><label>New Username</label><input id="admNewUser" placeholder="e.g. alex" style="margin-bottom:0;" /></div>
+          <div><label>New Username</label><input id="admNewUser" placeholder="Username" style="margin-bottom:0;" /></div>
           <div><label>Passcode</label><input id="admNewPass" type="password" placeholder="Set passcode" style="margin-bottom:0;" /></div>
           <div><label>Storage Limit (GB)</label><input id="admNewQuota" type="number" value="20" style="margin-bottom:0;" /></div>
-          <button class="btn btn-primary" style="height:40px;" onclick="adminCreateUser()">+ Create User</button>
+          <button class="btn btn-primary" style="height:40px; justify-content:center;" onclick="adminCreateUser()">Create User</button>
         </div>
 
         <table class="file-table">
@@ -140,14 +239,36 @@
     </main>
   </div>
 
-  <!-- Resumable Upload Progress Drawer -->
+  <!-- Three-Dots Floating Context Menu -->
+  <div class="context-menu" id="itemContextMenu"></div>
+
+  <!-- Toast Notification -->
+  <div class="toast" id="toastMsg"></div>
+
+  <!-- Collapsible Non-Stop Upload Drawer -->
   <div class="transfer-drawer" id="transferDrawer">
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-      <strong id="txFileName" style="font-size:0.88rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:200px;">Uploading...</strong>
-      <button class="btn" id="txPauseBtn" style="padding:4px 10px; font-size:0.78rem;" onclick="toggleUploadPause()">Pause</button>
+    <div class="tx-header" onclick="toggleTransferDetails()">
+      <div style="flex:1; min-width:0;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <strong id="txOverallTitle" style="font-size:0.9rem;">Uploading...</strong>
+          <span id="txOverallPct" style="font-size:0.82rem; color:var(--text-muted);">0%</span>
+        </div>
+        <div class="quota-bar" style="margin:8px 0 4px;"><div class="quota-fill" id="txBar"></div></div>
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span id="txStatus" style="font-size:0.78rem; color:var(--text-muted);">Click for details</span>
+          <span id="txChevron" style="font-size:0.75rem; color:var(--text-muted);">▲</span>
+        </div>
+      </div>
+      <button class="btn btn-danger" style="padding:5px 10px; font-size:0.82rem; margin-left:10px;" title="Cancel upload" onclick="event.stopPropagation(); cancelAllUploads()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
     </div>
-    <div class="quota-bar"><div class="quota-fill" id="txBar"></div></div>
-    <div id="txStatus" style="font-size:0.78rem; color:var(--text-muted);">Verifying SHA-256 chunks...</div>
+    <div class="tx-details" id="txDetails" style="display:none;">
+      <div id="txListContainer"></div>
+    </div>
   </div>
 
   <!-- Universal File Preview Modal -->
@@ -156,8 +277,8 @@
       <div style="display:flex; justify-content:space-between; align-items:center;">
         <strong id="viewerTitle">Preview</strong>
         <div style="display:flex; gap:8px;">
-          <a id="viewerDownloadBtn" class="btn btn-primary" download>↓ Download</a>
-          <button class="btn" onclick="closeViewer()">✕ Close</button>
+          <a id="viewerDownloadBtn" class="btn btn-primary" download>Download</a>
+          <button class="btn" onclick="closeViewer()">Close</button>
         </div>
       </div>
       <div class="viewer-body" id="viewerBody"></div>
