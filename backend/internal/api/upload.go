@@ -129,7 +129,8 @@ func (h *UploadHandler) HandleChunk(w http.ResponseWriter, r *http.Request) {
 	}
 
 	hasher := sha256.New()
-	written, copyErr := io.Copy(io.MultiWriter(outFile, hasher), r.Body)
+	buf := make([]byte, 1024*1024)
+	written, copyErr := io.CopyBuffer(io.MultiWriter(outFile, hasher), r.Body, buf)
 	closeErr := outFile.Close()
 
 	if copyErr != nil || closeErr != nil {
@@ -214,6 +215,7 @@ func (h *UploadHandler) assembleAtomic(username, sessionDir, finalTarget string,
 
 	hasher := sha256.New()
 	mw := io.MultiWriter(out, hasher)
+	buf := make([]byte, 1024*1024)
 	var totalSize int64
 
 	for i := 0; i < totalChunks; i++ {
@@ -224,7 +226,7 @@ func (h *UploadHandler) assembleAtomic(username, sessionDir, finalTarget string,
 			_ = os.Remove(tempTarget)
 			return "", err
 		}
-		n, copyErr := io.Copy(mw, pf)
+		n, copyErr := io.CopyBuffer(mw, pf, buf)
 		_ = pf.Close()
 		if copyErr != nil {
 			_ = out.Close()

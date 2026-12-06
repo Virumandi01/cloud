@@ -1,4 +1,4 @@
-const CHUNK_SIZE = 16 * 1024 * 1024; // 16MB chunks
+const CHUNK_SIZE = 32 * 1024 * 1024; // 32MB chunks for fast LAN throughput
 let uploadQueue = [];
 let isProcessingQueue = false;
 let txDetailsOpen = false;
@@ -59,20 +59,6 @@ function enqueueFilesForUpload(fileList, username, subpath) {
   }
 }
 
-async function computeChunkSHA256(buffer) {
-  if (window.crypto && window.crypto.subtle) {
-    try {
-      const digest = await window.crypto.subtle.digest('SHA-256', buffer);
-      return Array.from(new Uint8Array(digest))
-        .map(b => b.toString(16).padStart(2, '0'))
-        .join('');
-    } catch (_) {
-      return '';
-    }
-  }
-  return '';
-}
-
 async function processUploadQueue() {
   isProcessingQueue = true;
 
@@ -98,12 +84,12 @@ async function processUploadQueue() {
         document.getElementById('txDetails').style.display = 'none';
         document.getElementById('txBar').style.width = '0%';
       }
-    }, 2500);
+    }, 2200);
   }
 }
 
 async function uploadSingleItem(item) {
-  const { file, username, subpath, uploadID } = item;
+  const { file, subpath, uploadID } = item;
   const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
   const targetName = subpath ? `${subpath}/${file.name}` : file.name;
 
@@ -119,26 +105,19 @@ async function uploadSingleItem(item) {
       const end = Math.min(file.size, start + CHUNK_SIZE);
       const chunk = file.slice(start, end);
 
-      const buf = await chunk.arrayBuffer();
-      const shaHex = await computeChunkSHA256(buf);
-
       let chunkUploaded = false;
       while (!chunkUploaded && !uploadCancelled) {
         activeAbortController = new AbortController();
         try {
-          const headers = {
-            'X-User': username,
-            'X-Upload-ID': uploadID,
-            'X-Chunk-Index': i.toString(),
-            'X-Total-Chunks': totalChunks.toString(),
-            'X-File-Name': encodeURIComponent(targetName)
-          };
-          if (shaHex) headers['X-Chunk-SHA256'] = shaHex;
-
           const res = await fetch('/api/upload/chunk', {
             method: 'POST',
             credentials: 'same-origin',
-            headers,
+            headers: {
+              'X-Upload-ID': uploadID,
+              'X-Chunk-Index': i.toString(),
+              'X-Total-Chunks': totalChunks.toString(),
+              'X-File-Name': encodeURIComponent(targetName)
+            },
             body: chunk,
             signal: activeAbortController.signal
           });
@@ -167,8 +146,8 @@ async function uploadSingleItem(item) {
           renderTransferUI();
         } catch (err) {
           if (uploadCancelled || (err && err.name === 'AbortError')) return;
-          document.getElementById('txStatus').textContent = 'Connection lost — waiting to reconnect...';
-          await new Promise(r => setTimeout(r, 2500));
+          document.getElementById('txStatus').textContent = 'Waiting for connection...';
+          await new Promise(r => setTimeout(r, 2000));
         }
       }
     }
@@ -208,7 +187,6 @@ function renderTransferUI() {
   const errors = uploadQueue.filter(i => i.status === 'error');
 
   let html = '';
-
   if (uploading.length) {
     html += `<div class="tx-section-label">Uploading</div>`;
     html += uploading.map(i => {
@@ -216,17 +194,14 @@ function renderTransferUI() {
       return `<div class="tx-file-row"><span class="tx-file-name">${escapeHtml(i.file.name)}</span><span style="color:var(--accent);">${fPct}%</span></div>`;
     }).join('');
   }
-
   if (queued.length) {
     html += `<div class="tx-section-label">Yet to Upload (${queued.length})</div>`;
     html += queued.map(i => `<div class="tx-file-row"><span class="tx-file-name">${escapeHtml(i.file.name)}</span><span style="color:var(--text-muted);">Waiting</span></div>`).join('');
   }
-
   if (done.length) {
     html += `<div class="tx-section-label">Uploaded (${done.length})</div>`;
     html += done.map(i => `<div class="tx-file-row"><span class="tx-file-name">${escapeHtml(i.file.name)}</span><span style="color:var(--success);">Done</span></div>`).join('');
   }
-
   if (errors.length) {
     html += `<div class="tx-section-label">Failed (${errors.length})</div>`;
     html += errors.map(i => `<div class="tx-file-row"><span class="tx-file-name">${escapeHtml(i.file.name)}</span><span style="color:var(--danger);">${escapeHtml(i.errorMsg)}</span></div>`).join('');

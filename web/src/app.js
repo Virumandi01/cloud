@@ -2,6 +2,7 @@ let currentUser = null;
 let currentSubpath = '';
 let currentItems = [];
 let selectedPaths = new Set();
+let viewerAbortController = null;
 
 const SVG = {
   folder: `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>`,
@@ -32,8 +33,7 @@ function showToast(msg) {
 async function refreshSession() {
   const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
   if (!res.ok) {
-    document.getElementById('appShell').style.display = 'flex';
-    //if error chnage flex to none
+    document.getElementById('appShell').style.display = 'none';
     document.getElementById('loginModal').classList.add('open');
     return;
   }
@@ -426,61 +426,122 @@ async function togglePublic(accessKey) {
 }
 
 // Universal File Viewer
+function renderUnsupportedPreview(body, fileUrl, ext, label) {
+  const badgeText = (ext || 'FILE').toUpperCase();
+  body.innerHTML = `
+    <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; height:100%; text-align:center; padding:30px 20px;">
+      <div style="width:64px; height:64px; border-radius:16px; background:rgba(255,255,255,0.06); border:1px solid var(--glass-border); display:flex; align-items:center; justify-content:center; margin-bottom:16px;">
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+          <polyline points="14 2 14 8 20 8"></polyline>
+          <line x1="9" y1="15" x2="15" y2="15"></line>
+        </svg>
+      </div>
+      <div style="font-size:0.75rem; font-weight:700; letter-spacing:0.06em; color:var(--accent); margin-bottom:6px;">${escapeHtml(badgeText)} • ${escapeHtml(label)}</div>
+      <h4 style="font-size:1.05rem; margin-bottom:6px;">Unable to show preview</h4>
+      <p style="color:var(--text-muted); font-size:0.86rem; max-width:360px; margin-bottom:20px;">
+        Browser preview is not supported for this file format. Download the file to open it locally.
+      </p>
+      <a href="${fileUrl}&download=true" class="btn btn-primary" download>Download File</a>
+    </div>
+  `;
+}
+
 async function openViewer(relPath, ext) {
+  if (!currentUser) return;
+  if (viewerAbortController) {
+    viewerAbortController.abort();
+  }
+  viewerAbortController = new AbortController();
+  const signal = viewerAbortController.signal;
+
+  const cleanExt = (ext || '').replace(/^\./, '').toLowerCase();
   const modal = document.getElementById('viewerModal');
   const body = document.getElementById('viewerBody');
   const fileUrl = `/api/files/download?user=${encodeURIComponent(currentUser.username)}&path=${encodeURIComponent(relPath)}`;
 
   document.getElementById('viewerTitle').textContent = relPath;
   document.getElementById('viewerDownloadBtn').href = fileUrl + '&download=true';
-  body.innerHTML = '<p style="color:var(--text-muted);">Loading preview...</p>';
+  body.innerHTML = '<p style="color:var(--text-muted); padding:20px;">Loading preview...</p>';
   modal.classList.add('open');
 
-  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext)) {
-    body.innerHTML = `<img src="${fileUrl}" style="max-width:100%; max-height:100%; display:block; margin:auto;" />`;
-  } else if (ext === 'pdf') {
-    body.innerHTML = `<iframe src="${fileUrl}" style="width:100%; height:100%; border:none;"></iframe>`;
-  } else if (['mp4', 'webm', 'mov', 'm4v', 'mkv'].includes(ext)) {
-    body.innerHTML = `
-      <video id="modalVideoPlayer" src="${fileUrl}" controls autoplay playsinline style="width:100%; max-height:100%; background:#000; border-radius:8px;"></video>
-      <p id="mediaErrBox" style="color:var(--danger); margin-top:10px; font-size:0.88rem; display:none;"></p>
-    `;
-    const vid = document.getElementById('modalVideoPlayer');
-    vid.onerror = () => {
-      const errBox = document.getElementById('mediaErrBox');
-      errBox.style.display = 'block';
-      errBox.textContent = 'Unable to play video stream. Use Download for unsupported codecs.';
-    };
-  } else if (['mp3', 'wav', 'flac', 'm4a', 'ogg'].includes(ext)) {
-    body.innerHTML = `
-      <audio id="modalAudioPlayer" src="${fileUrl}" controls autoplay style="width:100%; margin-top:40px;"></audio>
-      <p id="mediaErrBox" style="color:var(--danger); margin-top:10px; font-size:0.88rem; display:none;"></p>
-    `;
-    const aud = document.getElementById('modalAudioPlayer');
-    aud.onerror = () => {
-      const errBox = document.getElementById('mediaErrBox');
-      errBox.style.display = 'block';
-      errBox.textContent = 'Unable to play audio stream.';
-    };
-  } else if (ext === 'docx' && window.docx) {
-    const blob = await (await fetch(fileUrl)).blob();
-    body.innerHTML = '';
-    await window.docx.renderAsync(blob, body);
-  } else if (['xlsx', 'xls', 'csv'].includes(ext) && window.XLSX) {
-    const buf = await (await fetch(fileUrl)).arrayBuffer();
-    const wb = window.XLSX.read(buf);
-    const html = window.XLSX.utils.sheet_to_html(wb.Sheets[wb.SheetNames[0]]);
-    body.innerHTML = `<div style="background:#fff; color:#000; padding:12px; border-radius:8px; overflow:auto;">${html}</div>`;
-  } else if (ext === 'zip') {
-    const res = await fetch(`/api/archive/inspect?user=${currentUser.username}&path=${encodeURIComponent(relPath)}`);
-    const data = await res.json();
-    body.innerHTML = `<h4>Archive Contents:</h4><ul style="margin:12px 0 18px 20px;">` +
-      (data.entries || []).map(e => `<li>${escapeHtml(e.name)} (${formatBytes(e.uncompressed_size)})</li>`).join('') +
-      `</ul><button class="btn btn-primary" onclick="unzipHere('${relPath.replace(/'/g, "\\'")}')">Extract All Here</button>`;
-  } else {
-    const text = await (await fetch(fileUrl)).text();
-    body.innerHTML = `<pre style="white-space:pre-wrap; font-family:monospace; font-size:0.9rem;">${escapeHtml(text)}</pre>`;
+  const TEXT_EXTS = [
+    'txt', 'md', 'json', 'xml', 'yaml', 'yml', 'log', 'go', 'js', 'ts',
+    'py', 'c', 'cpp', 'h', 'hpp', 'java', 'rs', 'sh', 'bash', 'zsh',
+    'html', 'css', 'sql', 'env', 'ini', 'conf', 'toml', 'gitignore'
+  ];
+  const DISK_IMAGE_EXTS = ['iso', 'img', 'dmg', 'vhd', 'vhdx', 'vmdk', 'ova'];
+
+  try {
+    if (DISK_IMAGE_EXTS.includes(cleanExt)) {
+      renderUnsupportedPreview(body, fileUrl, cleanExt, 'Standard Disk Image');
+      return;
+    }
+
+    if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(cleanExt)) {
+      body.innerHTML = `<img src="${fileUrl}" style="max-width:100%; max-height:100%; display:block; margin:auto;" />`;
+    } else if (cleanExt === 'pdf') {
+      body.innerHTML = `<iframe src="${fileUrl}" style="width:100%; height:100%; border:none;"></iframe>`;
+    } else if (['mp4', 'webm', 'mov', 'm4v', 'mkv'].includes(cleanExt)) {
+      body.innerHTML = `<video id="modalVideoPlayer" src="${fileUrl}" controls autoplay playsinline style="width:100%; max-height:100%; background:#000; border-radius:8px;"></video>`;
+      const vid = document.getElementById('modalVideoPlayer');
+      vid.onerror = () => renderUnsupportedPreview(body, fileUrl, cleanExt, 'Video Codec Not Supported');
+    } else if (['mp3', 'wav', 'flac', 'm4a', 'ogg'].includes(cleanExt)) {
+      body.innerHTML = `<audio id="modalAudioPlayer" src="${fileUrl}" controls autoplay style="width:100%; margin-top:40px;"></audio>`;
+      const aud = document.getElementById('modalAudioPlayer');
+      aud.onerror = () => renderUnsupportedPreview(body, fileUrl, cleanExt, 'Audio Format Not Supported');
+    } else if (cleanExt === 'docx' && window.docx) {
+      const res = await fetch(fileUrl, { credentials: 'same-origin', signal });
+      const blob = await res.blob();
+      body.innerHTML = '';
+      await window.docx.renderAsync(blob, body);
+    } else if (['xlsx', 'xls', 'csv'].includes(cleanExt) && window.XLSX) {
+      const res = await fetch(fileUrl, { credentials: 'same-origin', signal });
+      const buf = await res.arrayBuffer();
+      const wb = window.XLSX.read(buf);
+      const html = window.XLSX.utils.sheet_to_html(wb.Sheets[wb.SheetNames[0]]);
+      body.innerHTML = `<div style="background:#fff; color:#000; padding:12px; border-radius:8px; overflow:auto;">${html}</div>`;
+    } else if (cleanExt === 'zip') {
+      const res = await fetch(`/api/archive/inspect?user=${encodeURIComponent(currentUser.username)}&path=${encodeURIComponent(relPath)}`, {
+        credentials: 'same-origin',
+        signal
+      });
+      const data = await res.json();
+      body.innerHTML = `<h4>Archive Contents:</h4><ul style="margin:12px 0 18px 20px;">` +
+        (data.entries || []).map(e => `<li>${escapeHtml(e.name)} (${formatBytes(e.uncompressed_size)})</li>`).join('') +
+        `</ul><button class="btn btn-primary" onclick="unzipHere('${relPath.replace(/'/g, "\\'")}')">Extract All Here</button>`;
+    } else if (TEXT_EXTS.includes(cleanExt)) {
+      const res = await fetch(fileUrl, { credentials: 'same-origin', signal });
+      const len = parseInt(res.headers.get('Content-Length') || '0', 10);
+      if (len > 2 * 1024 * 1024) {
+        renderUnsupportedPreview(body, fileUrl, cleanExt, 'Large Text File (> 2 MB)');
+        return;
+      }
+      const text = await res.text();
+      body.innerHTML = `<pre style="white-space:pre-wrap; font-family:monospace; font-size:0.9rem;">${escapeHtml(text)}</pre>`;
+    } else {
+      renderUnsupportedPreview(body, fileUrl, cleanExt, 'Binary / Unformatted File');
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') return;
+    renderUnsupportedPreview(body, fileUrl, cleanExt, 'Preview Unavailable');
   }
+}
+
+function closeViewer() {
+  if (viewerAbortController) {
+    viewerAbortController.abort();
+    viewerAbortController = null;
+  }
+  const body = document.getElementById('viewerBody');
+  const media = body.querySelector('video, audio');
+  if (media) {
+    media.pause();
+    media.src = '';
+    media.load();
+  }
+  document.getElementById('viewerModal').classList.remove('open');
+  body.innerHTML = '';
 }
 
 async function unzipHere(relPath) {
@@ -491,11 +552,6 @@ async function unzipHere(relPath) {
   });
   closeViewer();
   loadFiles(currentSubpath);
-}
-
-function closeViewer() {
-  document.getElementById('viewerModal').classList.remove('open');
-  document.getElementById('viewerBody').innerHTML = '';
 }
 
 async function uploadWallpaper(file) {

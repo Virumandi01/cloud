@@ -68,6 +68,10 @@ func (h *DownloadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", "inline; filename=\""+fi.Name()+"\"")
 	}
 
+	if strings.EqualFold(filepath.Ext(fi.Name()), ".iso") {
+		w.Header().Set("Content-Type", "application/x-iso9660-image")
+	}
+
 	// Zero-RAM streaming with full HTTP 206 byte-range support for audio/video scrubbing
 	http.ServeContent(w, r, fi.Name(), fi.ModTime(), f)
 }
@@ -97,6 +101,10 @@ func (h *DownloadHandler) ServePublic(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.NotFound(w, r)
 		return
+	}
+
+	if strings.EqualFold(filepath.Ext(diskPath), ".iso") {
+		w.Header().Set("Content-Type", "application/x-iso9660-image")
 	}
 
 	f, err := os.Open(diskPath)

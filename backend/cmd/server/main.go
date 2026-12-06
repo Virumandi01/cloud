@@ -42,11 +42,12 @@ func main() {
 	bindAddr := fmt.Sprintf("%s:%s", cfg.Host, cfg.Port)
 
 	srv := &http.Server{
-		Addr:         bindAddr,
-		Handler:      router,
-		ReadTimeout:  1 * time.Hour,
-		WriteTimeout: 1 * time.Hour,
-		IdleTimeout:  60 * time.Second,
+		Addr:              bindAddr,
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       1 * time.Hour,
+		WriteTimeout:      1 * time.Hour,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	go func() {

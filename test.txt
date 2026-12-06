@@ -1,0 +1,4 @@
+cd /Users/mac_dappa/cloud/backend
+pkill -f "./server" || true
+go build -o server cmd/server/main.go
+./server
